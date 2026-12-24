@@ -1,0 +1,30 @@
+:root {
+  /* Light Editorial Paper System */
+  --paper: #f3f3ef;
+  --paper-elevated: #e8e8e2;
+  --paper-border: rgba(17, 17, 19, 0.14);
+  --ink-dark: #111113;
+  --ink-dark-muted: #52525b;
+
+  /* Obsidian Dark System */
+  --obsidian: #09090b;
+  --obsidian-elevated: #121216;
+  --obsidian-border: rgba(244, 244, 240, 0.14);
+  --ink-light: #f4f4f0;
+  --ink-light-muted: #a1a1aa;
+
+  /* Controlled Ember Signal */
+  --accent: #e1361c;
+  --accent-soft: rgba(225, 54, 28, 0.14);
+
+  /* Typography */
+  --font-display: 'Archivo', system-ui, -apple-system, sans-serif;
+  --font-sans: 'Manrope', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+
+  /* Motion */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --container-max: 1360px;
+  --gutter: clamp(18px, 4vw, 52px);
+}
