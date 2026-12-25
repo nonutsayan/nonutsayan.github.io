@@ -418,9 +418,11 @@ footer[id] {
 }
 .hero-portrait-webgl {
   position: absolute;
-  inset: -40%;
-  width: 180%;
-  height: 180%;
+  left: 50%;
+  bottom: -16vh;
+  width: 100vw;
+  height: 105vh;
+  transform: translateX(-50%);
   display: block;
   pointer-events: none;
 }

@@ -129,32 +129,33 @@ const PARTICLE_VERT = `
   void main() {
     vLuma = aLuma;
 
-    // Staggered convergence from 3D particle cloud into exact portrait pixel coordinates
-    float localIn = clamp((uAssemble - aSeed * 0.38) / 0.62, 0.0, 1.0);
-    float easeIn = 1.0 - pow(1.0 - localIn, 3.0);
+    // Full-screen organic swirl convergence from anywhere across Hero -> exact portrait pixels
+    float localIn = clamp((uAssemble - aSeed * 0.42) / 0.58, 0.0, 1.0);
+    float easeIn = localIn < 0.5 ? 4.0 * localIn * localIn * localIn : 1.0 - pow(-2.0 * localIn + 2.0, 3.0) / 2.0;
     float inScatter = 1.0 - easeIn;
 
-    // Scroll-driven upward & radial particle dispersion when scrolling down Hero -> About
-    float localOut = clamp((uDisperse - aSeed * 0.22) / 0.78, 0.0, 1.0);
+    // Scroll-driven wind-swept dispersion (organic curved streams, zero box shape)
+    float localOut = clamp((uDisperse - aSeed * 0.28) / 0.72, 0.0, 1.0);
     float outEase = localOut * localOut;
 
     vec3 pos = position;
 
-    // Swirl + scatter during assembly
-    float swirlAngle = inScatter * (3.2 + aSeed * 2.4);
+    // Wide organic orbital swirl during initial assembly
+    float swirlAngle = inScatter * (2.6 + aSeed * 2.2);
     float cs = cos(swirlAngle);
     float sn = sin(swirlAngle);
     vec2 rotScatter = vec2(
       aScatter.x * cs - aScatter.y * sn,
       aScatter.x * sn + aScatter.y * cs
     );
-    pos.xy += rotScatter * inScatter * 1.95;
-    pos.z += aScatter.z * inScatter * 1.85;
+    pos.xy += rotScatter * inScatter;
+    pos.z += aScatter.z * inScatter;
 
-    // Drift & burst outward on scroll dispersion
-    pos.x += aScatter.x * outEase * 1.45;
-    pos.y += outEase * 1.55 + aScatter.y * outEase * 0.75;
-    pos.z += aScatter.z * outEase * 1.65;
+    // Organic rising curl dispersion on scroll down
+    float windCurl = sin(uTime * 1.4 + aSeed * 9.42) * 0.45 * outEase;
+    pos.x += aScatter.x * 0.65 * outEase + windCurl;
+    pos.y += outEase * (1.85 + aSeed * 1.35) + aScatter.y * 0.42 * outEase;
+    pos.z += aScatter.z * 0.7 * outEase;
 
     // Subtle pointer curl near cursor when assembled
     vec2 mWorld = vec2((uMouse.x - 0.5) * 1.6, (uMouse.y - 0.5) * 2.0);
@@ -162,14 +163,14 @@ const PARTICLE_VERT = `
     float mForce = smoothstep(0.42, 0.0, dMouse) * uHover * easeIn * (1.0 - outEase);
     pos.z += mForce * 0.18 + sin(uTime * 3.0 + aSeed * 12.0) * 0.015 * mForce;
 
-    // Opacity: stay vivid & solid while swirling in; cross-fade smoothly once assembled; re-ignite brightly during scroll dispersion
-    float assemblyPresence = 1.0 - smoothstep(0.78, 1.0, uAssemble);
-    float dispersePresence = smoothstep(0.01, 0.14, uDisperse) * (1.0 - smoothstep(0.68, 0.98, uDisperse));
+    // Opacity: crisp individual particles while streaming in, cross-fading to photo once converged, and fading cleanly on scroll out
+    float assemblyPresence = 1.0 - smoothstep(0.80, 1.0, uAssemble);
+    float dispersePresence = smoothstep(0.01, 0.14, uDisperse) * (1.0 - smoothstep(0.66, 0.98, uDisperse));
     vAlpha = clamp(assemblyPresence + dispersePresence, 0.0, 1.0);
 
     vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
     gl_Position = projectionMatrix * mvPos;
-    gl_PointSize = uPointSize * (1.0 + inScatter * 0.55 + outEase * 0.45) * (6.84 / max(1.0, -mvPos.z));
+    gl_PointSize = uPointSize * (0.85 + aSeed * 0.4 + inScatter * 0.35 + outEase * 0.3) * (6.84 / max(1.0, -mvPos.z));
   }
 `;
 
@@ -248,23 +249,39 @@ export default function InteractivePortrait({ heroRef, introDone = true }) {
       return;
     }
 
-    const width = Math.max(1, container.clientWidth);
-    const height = Math.max(1, container.clientHeight);
-    const cw0 = Math.round(width * 1.8);
-    const ch0 = Math.round(height * 1.8);
     const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
     renderer.setPixelRatio(dpr);
     renderer.domElement.className = 'hero-portrait-webgl';
     container.prepend(renderer.domElement);
-    renderer.setSize(cw0, ch0, false);
 
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(30, cw0 / ch0, 0.1, 25);
-    camera.position.set(0, 0, 6.84);
-
+    const camera = new THREE.PerspectiveCamera(30, 16 / 9, 0.1, 40);
     const planeHeight = 2.036;
     const planeWidth = planeHeight * (812 / 1024);
     const geometry = new THREE.PlaneGeometry(planeWidth, planeHeight, 26, 34);
+
+    let camZRef = 8.0;
+    const syncCameraAndOffset = () => {
+      const box = container.getBoundingClientRect();
+      const cBox = renderer.domElement.getBoundingClientRect();
+      const cw = Math.max(1, Math.round(cBox.width));
+      const ch = Math.max(1, Math.round(cBox.height));
+      const bh = Math.max(1, box.height);
+      const fovRad = (30 * Math.PI) / 180;
+      camZRef = (planeHeight / (2 * Math.tan(fovRad / 2))) * (ch / bh);
+      camera.aspect = cw / ch;
+      camera.position.set(0, 0, camZRef);
+      camera.updateProjectionMatrix();
+      renderer.setSize(cw, ch, false);
+
+      const worldPerPx = planeHeight / bh;
+      const dxPx = box.left + box.width / 2 - (cBox.left + cBox.width / 2);
+      const dyPx = -(box.top + box.height / 2 - (cBox.top + cBox.height / 2));
+      const ox = dxPx * worldPerPx;
+      const oy = dyPx * worldPerPx;
+      return { ox, oy };
+    };
+    const initOffset = syncCameraAndOffset();
 
     let rafId = 0;
     let isVisible = true;
@@ -305,6 +322,7 @@ export default function InteractivePortrait({ heroRef, introDone = true }) {
     });
 
     const mesh = new THREE.Mesh(geometry, material);
+    mesh.position.set(initOffset.ox, initOffset.oy, 0);
     scene.add(mesh);
 
     // GPU Portrait Pixel Particle System (assemble on enter + disperse on scroll)
@@ -363,20 +381,22 @@ export default function InteractivePortrait({ heroRef, introDone = true }) {
           const py = (0.5 - ny) * planeHeight;
           positions.push(px, py, 0.01);
 
-          // Deterministic pseudo-random scatter vector per pixel
+          // Deterministic wide organic scatter across the entire Hero canvas (non-rectangular radial/elliptical distribution)
           const h1 = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453;
           const h2 = Math.sin(x * 39.346 + y * 11.135) * 24634.6345;
+          const h3 = Math.sin(x * 71.131 + y * 43.917) * 19283.4712;
           const r1 = h1 - Math.floor(h1);
           const r2 = h2 - Math.floor(h2);
+          const r3 = h3 - Math.floor(h3);
           const angle = r1 * Math.PI * 2;
-          const rad = 0.55 + r2 * 1.45;
+          const rad = 0.8 + Math.pow(r2, 0.72) * 3.8;
           scatters.push(
-            Math.cos(angle) * rad,
+            Math.cos(angle) * rad * 1.45,
             Math.sin(angle) * rad * 0.85,
-            0.35 + (r1 * 0.7 + r2 * 0.3) * 1.65
+            (r3 - 0.35) * 3.4
           );
           lumas.push(lum);
-          seeds.push((r1 + r2) * 0.5);
+          seeds.push(r3);
 
           // Also retain crisp rim/suit 2D hover motes
           if (x % 2 === 0 && y % 2 === 0 && x >= 3 && x < sw - 3 && y >= 3 && y < sh - 3) {
@@ -425,6 +445,9 @@ export default function InteractivePortrait({ heroRef, introDone = true }) {
       });
 
       pointsMesh = new THREE.Points(pointsGeo, pointsMat);
+      const offNow = syncCameraAndOffset();
+      pointsMesh.position.set(offNow.ox, offNow.oy, 0);
+      mesh.position.set(offNow.ox, offNow.oy, 0);
       scene.add(pointsMesh);
       renderer.compile(scene, camera);
       wake();
@@ -453,13 +476,11 @@ export default function InteractivePortrait({ heroRef, introDone = true }) {
     const syncSizes = () => {
       const w = Math.max(1, container.clientWidth);
       const h = Math.max(1, container.clientHeight);
-      const cw = Math.round(w * 1.8);
-      const ch = Math.round(h * 1.8);
       const curDpr = Math.min(window.devicePixelRatio || 1, 1.5);
-      camera.aspect = cw / ch;
-      camera.updateProjectionMatrix();
-      renderer.setSize(cw, ch, false);
-      if (pointsMat) pointsMat.uniforms.uPointSize.value = 4.1 * curDpr;
+      const offNow = syncCameraAndOffset();
+      mesh.position.set(offNow.ox, offNow.oy, 0);
+      if (pointsMesh) pointsMesh.position.set(offNow.ox, offNow.oy, 0);
+      if (pointsMat) pointsMat.uniforms.uPointSize.value = 3.8 * curDpr * (camZRef / 6.84);
       pCanvas.width = Math.round(w * curDpr);
       pCanvas.height = Math.round(h * curDpr);
       pCanvas.style.width = `${w}px`;
