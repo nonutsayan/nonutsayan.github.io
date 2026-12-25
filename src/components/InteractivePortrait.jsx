@@ -148,8 +148,8 @@ const PARTICLE_VERT = `
       aScatter.x * cs - aScatter.y * sn,
       aScatter.x * sn + aScatter.y * cs
     );
-    pos.xy += rotScatter * inScatter * 1.15;
-    pos.z += aScatter.z * inScatter * 1.35;
+    pos.xy += rotScatter * inScatter * 1.95;
+    pos.z += aScatter.z * inScatter * 1.85;
 
     // Drift & burst outward on scroll dispersion
     pos.x += aScatter.x * outEase * 1.45;
@@ -162,14 +162,14 @@ const PARTICLE_VERT = `
     float mForce = smoothstep(0.42, 0.0, dMouse) * uHover * easeIn * (1.0 - outEase);
     pos.z += mForce * 0.18 + sin(uTime * 3.0 + aSeed * 12.0) * 0.015 * mForce;
 
-    // Opacity: visible during assembly swirl, fades cleanly as portrait solidifies, re-ignites during scroll dispersion, fades to 0
-    float assemblyPresence = clamp(1.0 - smoothstep(0.76, 1.0, uAssemble) * 0.92, 0.0, 1.0);
-    float dispersePresence = smoothstep(0.02, 0.22, uDisperse) * (1.0 - smoothstep(0.68, 0.98, uDisperse));
+    // Opacity: stay vivid & solid while swirling in; cross-fade smoothly once assembled; re-ignite brightly during scroll dispersion
+    float assemblyPresence = 1.0 - smoothstep(0.78, 1.0, uAssemble);
+    float dispersePresence = smoothstep(0.01, 0.14, uDisperse) * (1.0 - smoothstep(0.68, 0.98, uDisperse));
     vAlpha = clamp(assemblyPresence + dispersePresence, 0.0, 1.0);
 
     vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
     gl_Position = projectionMatrix * mvPos;
-    gl_PointSize = uPointSize * (1.0 + inScatter * 0.45 + outEase * 0.35) * (6.84 / max(1.0, -mvPos.z));
+    gl_PointSize = uPointSize * (1.0 + inScatter * 0.55 + outEase * 0.45) * (6.84 / max(1.0, -mvPos.z));
   }
 `;
 
@@ -183,8 +183,8 @@ const PARTICLE_FRAG = `
     float r = length(c);
     if (r > 0.5) discard;
     float soft = smoothstep(0.5, 0.12, r);
-    vec3 col = mix(vec3(0.09, 0.09, 0.11), vec3(0.78, 0.80, 0.84), vLuma);
-    gl_FragColor = vec4(col, soft * vAlpha * 0.92);
+    vec3 col = mix(vec3(0.07, 0.07, 0.09), vec3(0.68, 0.70, 0.74), vLuma);
+    gl_FragColor = vec4(col, soft * vAlpha * 0.96);
   }
 `;
 
@@ -211,14 +211,15 @@ export default function InteractivePortrait({ heroRef, introDone = true }) {
     pointerInside: false,
   });
 
-  // Trigger particle -> portrait assembly smoothly as Preloader lifts
+  // Trigger particle -> portrait assembly right as Preloader curtain clears
   useEffect(() => {
     if (!introDone) return;
     const ctrl = animControlRef.current;
     const tw = gsap.to(ctrl, {
       assemble: 1,
-      duration: 1.55,
-      ease: 'power3.out',
+      delay: 0.85,
+      duration: 2.15,
+      ease: 'power2.inOut',
       onUpdate: () => ctrl.wake?.(),
     });
     return () => tw.kill();
@@ -334,8 +335,8 @@ export default function InteractivePortrait({ heroRef, introDone = true }) {
     const sampleImg = new Image();
     sampleImg.src = assetUrl('images/ayan-chiaroscuro.png');
     sampleImg.onload = () => {
-      const sw = 104;
-      const sh = 130;
+      const sw = 114;
+      const sh = 144;
       const off = document.createElement('canvas');
       off.width = sw;
       off.height = sh;
@@ -417,7 +418,7 @@ export default function InteractivePortrait({ heroRef, introDone = true }) {
           uAssemble: { value: animControlRef.current.assemble },
           uDisperse: { value: animControlRef.current.disperse },
           uTime: { value: 0 },
-          uPointSize: { value: 3.1 * dpr },
+          uPointSize: { value: 4.1 * dpr },
           uMouse: { value: new THREE.Vector2(0.5, 0.58) },
           uHover: { value: 0 },
         },
@@ -438,7 +439,7 @@ export default function InteractivePortrait({ heroRef, introDone = true }) {
       end: 'bottom top',
       scrub: true,
       onUpdate: (self) => {
-        animControlRef.current.disperse = Math.min(1, Math.max(0, self.progress * 1.18));
+        animControlRef.current.disperse = Math.min(1, Math.max(0, self.progress * 1.65));
         wake();
       },
     });
@@ -458,7 +459,7 @@ export default function InteractivePortrait({ heroRef, introDone = true }) {
       camera.aspect = cw / ch;
       camera.updateProjectionMatrix();
       renderer.setSize(cw, ch, false);
-      if (pointsMat) pointsMat.uniforms.uPointSize.value = 3.1 * curDpr;
+      if (pointsMat) pointsMat.uniforms.uPointSize.value = 4.1 * curDpr;
       pCanvas.width = Math.round(w * curDpr);
       pCanvas.height = Math.round(h * curDpr);
       pCanvas.style.width = `${w}px`;
@@ -543,9 +544,9 @@ export default function InteractivePortrait({ heroRef, introDone = true }) {
       const velX = (stVals.currX - stVals.prevX) * 18;
       const velY = (stVals.currY - stVals.prevY) * 18;
 
-      // Cross-fade solid chiaroscuro portrait mesh cleanly between particle assembly & scroll dispersion
-      const asmFade = Math.max(0, Math.min(1, (ctrl.assemble - 0.56) / 0.38));
-      const dispFade = 1.0 - Math.max(0, Math.min(1, (ctrl.disperse - 0.04) / 0.36));
+      // Cross-fade solid chiaroscuro portrait mesh cleanly after particles converge & before scroll dispersion
+      const asmFade = Math.max(0, Math.min(1, (ctrl.assemble - 0.72) / 0.26));
+      const dispFade = 1.0 - Math.max(0, Math.min(1, (ctrl.disperse - 0.02) / 0.3));
       const meshAlpha = asmFade * dispFade;
 
       mesh.rotation.y = (stVals.currX - 0.5) * 0.09 * stVals.currHover;
