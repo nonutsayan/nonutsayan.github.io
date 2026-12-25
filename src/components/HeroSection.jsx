@@ -7,7 +7,7 @@ import InteractivePortrait from './InteractivePortrait';
 
 gsap.registerPlugin(ScrollTrigger);
 
-export default function HeroSection({ onScrollTo }) {
+export default function HeroSection({ onScrollTo, introDone }) {
   const heroRef = useRef(null);
   const displayWrapRef = useRef(null);
 
@@ -56,7 +56,7 @@ export default function HeroSection({ onScrollTo }) {
           </h1>
 
           <div className="hero-portrait-layer">
-            <InteractivePortrait heroRef={heroRef} />
+            <InteractivePortrait heroRef={heroRef} introDone={introDone} />
           </div>
         </div>
 

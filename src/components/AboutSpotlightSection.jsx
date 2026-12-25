@@ -30,6 +30,42 @@ const TECH_NODES = [
   { label: 'AZURE AI', sub: '5× MS CERTIFIED', orbit: 2, angle: 3.5, speed: 0.17 },
 ];
 
+const HORIZON_VERT = `
+  uniform float uTime;
+  uniform vec2 uMouse;
+  uniform float uPulseAge;
+  varying float vElev;
+  varying float vSpot;
+
+  void main() {
+    vec3 p = position;
+    float w1 = sin(p.x * 0.55 + uTime * 0.75) * cos(p.y * 0.5 - uTime * 0.55) * 0.32;
+    float dMouse = length(p.xy - uMouse * vec2(7.0, 4.2));
+    float dome = smoothstep(3.2, 0.0, dMouse) * 0.75;
+    float pulse = exp(-abs(length(p.xy) - uPulseAge * 8.0) * 1.8) * exp(-uPulseAge * 1.5) * 0.85;
+    p.z += w1 + dome + pulse;
+    vElev = p.z;
+    vSpot = smoothstep(3.0, 0.2, dMouse);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+  }
+`;
+
+const HORIZON_FRAG = `
+  varying float vElev;
+  varying float vSpot;
+
+  void main() {
+    vec3 base = vec3(0.32, 0.32, 0.36);
+    vec3 crest = vec3(0.957, 0.957, 0.941);
+    vec3 hot = vec3(0.882, 0.212, 0.110);
+    float h = clamp((vElev + 0.3) * 0.65, 0.0, 1.0);
+    vec3 col = mix(base, crest, h);
+    col = mix(col, hot, vSpot * 0.78);
+    float alpha = mix(0.08, 0.42, clamp(h * 0.5 + vSpot * 0.75, 0.0, 1.0));
+    gl_FragColor = vec4(col, alpha);
+  }
+`;
+
 /** Draw an anodized obsidian slab texture with editorial mono kicker and bold label. */
 function createTechSlabTexture(label, sub) {
   const canvas = document.createElement('canvas');
@@ -66,6 +102,9 @@ export default function AboutSpotlightSection() {
   const sectionRef = useRef(null);
   const stageRef = useRef(null);
   const titleRef = useRef(null);
+  const hudTiltRef = useRef(null);
+  const dossierRef = useRef(null);
+  const metaCardRef = useRef(null);
   const [fallbackMode, setFallbackMode] = useState(false);
 
   useEffect(() => {
@@ -107,7 +146,6 @@ export default function AboutSpotlightSection() {
     let baseCamZ = aspect0 < 0.85 ? 13.8 : aspect0 < 1.1 ? 11.4 : 8.6;
     camera.position.set(0, 0.28, baseCamZ);
 
-    // 3-point monochrome studio lighting + crimson rim
     const ambLight = new THREE.AmbientLight(0xf4f4f0, 0.45);
     const keyLight = new THREE.DirectionalLight(0xffffff, 1.9);
     keyLight.position.set(5, 6, 7);
@@ -121,7 +159,28 @@ export default function AboutSpotlightSection() {
     const rootGroup = new THREE.Group();
     scene.add(rootGroup);
 
-    // Subtle spatial dust motes (deterministic seeded spiral distribution)
+    // Subtle 3D Kinetic Horizon Contour Grid underneath the Orbital Core
+    const horizonUniforms = {
+      uTime: { value: 0 },
+      uMouse: { value: new THREE.Vector2(0, 0) },
+      uPulseAge: { value: 10.0 },
+    };
+    const horizonGeo = new THREE.PlaneGeometry(19, 11, 56, 36);
+    const horizonMat = new THREE.ShaderMaterial({
+      uniforms: horizonUniforms,
+      vertexShader: HORIZON_VERT,
+      fragmentShader: HORIZON_FRAG,
+      wireframe: true,
+      transparent: true,
+      depthWrite: false,
+    });
+    const horizonMesh = new THREE.Mesh(horizonGeo, horizonMat);
+    horizonMesh.rotation.x = -1.14;
+    horizonMesh.position.set(0, -2.55, -1.2);
+    scene.add(horizonMesh);
+    disposables.push(horizonGeo, horizonMat);
+
+    // Deterministic spatial dust motes
     const dustCount = 240;
     const dustPos = new Float32Array(dustCount * 3);
     for (let i = 0; i < dustCount; i++) {
@@ -143,7 +202,7 @@ export default function AboutSpotlightSection() {
     scene.add(dustPoints);
     disposables.push(dustGeo, dustMat);
 
-    // Central faceted obsidian core + inner glowing crimson wireframe
+    // Central faceted obsidian core + crimson inner wireframe
     const coreGeo = new THREE.IcosahedronGeometry(1.05, 1);
     const coreMat = new THREE.MeshStandardMaterial({
       color: 0x16161b,
@@ -174,7 +233,6 @@ export default function AboutSpotlightSection() {
     rootGroup.add(coreMesh, coreWire, pulseCore);
     disposables.push(coreGeo, coreMat, coreWireGeo, coreWireMat, pulseCoreGeo, pulseCoreMat);
 
-    // Shared slab & edge geometry for orbital stack nodes
     const slabGeo = new THREE.BoxGeometry(1.42, 0.48, 0.06);
     const sideMat = new THREE.MeshStandardMaterial({ color: 0x222229, metalness: 0.6, roughness: 0.3 });
     const pktGeo = new THREE.SphereGeometry(0.055, 10, 10);
@@ -235,7 +293,6 @@ export default function AboutSpotlightSection() {
       packetMeshes.push(pkt);
     });
 
-    // Click shockwave torus
     const burstGeo = new THREE.TorusGeometry(1.0, 0.025, 12, 96);
     const burstMat = new THREE.MeshBasicMaterial({
       color: 0xe1361c,
@@ -246,7 +303,6 @@ export default function AboutSpotlightSection() {
     rootGroup.add(burstRing);
     disposables.push(burstGeo, burstMat);
 
-    // Pre-compile scene shaders before visible scroll arrives
     renderer.compile(scene, camera);
 
     const state = {
@@ -257,6 +313,7 @@ export default function AboutSpotlightSection() {
       active: false,
       burstAge: 10.0,
       elapsed: 0,
+      scrollProgress: 0.5,
     };
     const tmpVec = new THREE.Vector3();
 
@@ -266,6 +323,7 @@ export default function AboutSpotlightSection() {
     let lastNow = performance.now();
     let cachedRect = el.getBoundingClientRect();
     let rectDirty = false;
+    let hudFrameSkip = 0;
 
     const wake = () => {
       if (!isLooping && isVisible) {
@@ -305,7 +363,6 @@ export default function AboutSpotlightSection() {
       state.elapsed += dt;
       const t = state.elapsed;
 
-      // Gentle ambient figure-eight drift when cursor is idle
       let targetX = state.mouseX;
       let targetY = state.mouseY;
       if (!state.active) {
@@ -317,10 +374,21 @@ export default function AboutSpotlightSection() {
       state.smoothX += (targetX - state.smoothX) * k;
       state.smoothY += (targetY - state.smoothY) * k;
 
+      // Update kinetic horizon shader
+      horizonUniforms.uTime.value = t;
+      horizonUniforms.uMouse.value.set(state.smoothX, state.smoothY);
+      horizonUniforms.uPulseAge.value = state.burstAge;
+
       dustPoints.rotation.y = t * 0.03 + state.smoothX * 0.12;
       dustPoints.rotation.x = state.smoothY * 0.08;
 
-      coreMesh.rotation.y = t * 0.35 + state.smoothX * 0.6;
+      // Scroll-driven depth & orbital rotation synced with Lenis + GSAP ScrollTrigger
+      const sp = state.scrollProgress;
+      const scrollZoomDelta = Math.sin(sp * Math.PI) * -1.15;
+      const scrollScale = 0.86 + Math.sin(sp * Math.PI) * 0.16;
+      rootGroup.scale.setScalar(scrollScale);
+
+      coreMesh.rotation.y = t * 0.35 + state.smoothX * 0.6 + sp * 1.1;
       coreMesh.rotation.x = t * 0.22 - state.smoothY * 0.4;
       coreWire.rotation.copy(coreMesh.rotation);
       pulseCore.rotation.y = -t * 0.65;
@@ -328,8 +396,8 @@ export default function AboutSpotlightSection() {
 
       const burstFactor =
         state.burstAge < 1.2 ? Math.sin((state.burstAge / 1.2) * Math.PI) : 0;
-      rootGroup.rotation.y = state.smoothX * 0.42;
-      rootGroup.rotation.x = -state.smoothY * 0.28;
+      rootGroup.rotation.y = state.smoothX * 0.42 + (sp - 0.5) * 0.48;
+      rootGroup.rotation.x = -state.smoothY * 0.28 + (sp - 0.5) * 0.18;
 
       for (let ri = 0; ri < orbitRings.length; ri++) {
         orbitRings[ri].rotation.z += dt * ORBIT_CONFIGS[ri].spinDir * 0.09;
@@ -367,10 +435,18 @@ export default function AboutSpotlightSection() {
         burstMat.opacity = 0;
       }
 
-      camera.position.x += (state.smoothX * 0.45 - camera.position.x) * k;
+      camera.position.x += (state.smoothX * 0.48 - camera.position.x) * k;
       camera.position.y += (0.28 + state.smoothY * 0.35 - camera.position.y) * k;
-      camera.position.z += (baseCamZ - camera.position.z) * k;
+      camera.position.z += (baseCamZ + scrollZoomDelta - camera.position.z) * k;
       camera.lookAt(0, 0, 0);
+
+      // Update live telemetry HUD at ~15 Hz directly via DOM ref
+      if (++hudFrameSkip >= 4 && hudTiltRef.current) {
+        hudFrameSkip = 0;
+        const rx = (state.smoothX >= 0 ? '+' : '') + state.smoothX.toFixed(2);
+        const ry = (state.smoothY >= 0 ? '+' : '') + state.smoothY.toFixed(2);
+        hudTiltRef.current.textContent = `VEC ${rx} / ${ry}`;
+      }
 
       renderer.render(scene, camera);
       rafId = requestAnimationFrame(tick);
@@ -424,6 +500,16 @@ export default function AboutSpotlightSection() {
     window.addEventListener('scroll', markDirty, { passive: true });
     window.addEventListener('resize', onResize, { passive: true });
 
+    // Subtle cursor-tracking sheen on dossier metadata card
+    const cardEl = metaCardRef.current;
+    const onCardMove = (e) => {
+      if (!cardEl) return;
+      const r = cardEl.getBoundingClientRect();
+      cardEl.style.setProperty('--card-mx', `${e.clientX - r.left}px`);
+      cardEl.style.setProperty('--card-my', `${e.clientY - r.top}px`);
+    };
+    cardEl?.addEventListener('pointermove', onCardMove, { passive: true });
+
     const ctx = gsap.context(() => {
       gsap.fromTo(
         titleRef.current,
@@ -437,9 +523,35 @@ export default function AboutSpotlightSection() {
             start: 'top bottom',
             end: 'bottom top',
             scrub: true,
+            onUpdate: (self) => {
+              state.scrollProgress = self.progress;
+              wake();
+            },
           },
         }
       );
+
+      if (dossierRef.current) {
+        const items = dossierRef.current.querySelectorAll('.about-reveal-item');
+        if (items.length) {
+          gsap.fromTo(
+            items,
+            { y: 26, opacity: 0 },
+            {
+              y: 0,
+              opacity: 1,
+              duration: 0.72,
+              stagger: 0.08,
+              ease: 'power3.out',
+              scrollTrigger: {
+                trigger: dossierRef.current,
+                start: 'top 82%',
+                once: true,
+              },
+            }
+          );
+        }
+      }
     }, sectionRef);
 
     return () => {
@@ -450,6 +562,7 @@ export default function AboutSpotlightSection() {
       el.removeEventListener('touchmove', onTouch);
       el.removeEventListener('pointerleave', onLeave);
       el.removeEventListener('click', onClick);
+      cardEl?.removeEventListener('pointermove', onCardMove);
       window.removeEventListener('scroll', markDirty);
       window.removeEventListener('resize', onResize);
 
@@ -473,6 +586,15 @@ export default function AboutSpotlightSection() {
 
         <div className="spotlight-vignette" aria-hidden="true" />
 
+        <div className="spotlight-hud-corner is-left" aria-hidden="true">
+          <span>19.0760° N · 72.8777° E</span>
+          <span>MUMBAI · IN</span>
+        </div>
+        <div className="spotlight-hud-corner is-right" aria-hidden="true">
+          <span ref={hudTiltRef}>VEC +0.00 / +0.00</span>
+          <span>60FPS WEBGL</span>
+        </div>
+
         <div ref={titleRef} className="spotlight-center-type">
           <div className="spotlight-kicker">SYSTEMS ARCHITECTURE · LIVE 3D</div>
           <h2 className="spotlight-heading">ABOUT ME</h2>
@@ -480,14 +602,14 @@ export default function AboutSpotlightSection() {
         </div>
       </div>
 
-      <div className="container about-dossier-grid">
+      <div ref={dossierRef} className="container about-dossier-grid">
         <div>
-          <p className="about-statement">
+          <p className="about-statement about-reveal-item">
             Turn visionary engineering ideas into tactile, high-reliability digital systems—from raw TCP byte streams in Go to forensic AI document platforms.
           </p>
-          <p className="about-objective">{PROFILE.objective}</p>
+          <p className="about-objective about-reveal-item">{PROFILE.objective}</p>
 
-          <div className="journey-tags" style={{ marginTop: 28 }}>
+          <div className="journey-tags about-reveal-item" style={{ marginTop: 28 }}>
             {SKILLS_MATRIX.flatMap((g) => g.items).slice(0, 12).map((skill) => (
               <span key={skill} className="journey-tag">
                 {skill}
@@ -496,7 +618,7 @@ export default function AboutSpotlightSection() {
           </div>
         </div>
 
-        <div className="about-meta-card">
+        <div ref={metaCardRef} className="about-meta-card about-reveal-item">
           <div className="about-meta-block">
             <div className="about-meta-label">Education</div>
             <h3 className="about-meta-title">{PROFILE.education.degree}</h3>

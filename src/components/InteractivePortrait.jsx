@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
+import gsap from 'gsap';
+import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { assetUrl } from '../utils/assetUrl';
+
+gsap.registerPlugin(ScrollTrigger);
 
 const PORTRAIT_VERT = `
   varying vec2 vUv;
@@ -16,7 +20,6 @@ const PORTRAIT_VERT = `
     float d = length(diff);
     float influence = smoothstep(0.32, 0.0, d) * uHover;
 
-    // 3D depth relief + fluid ripple strictly inside cursor region
     float ripple = sin(d * 28.0 - uTime * 5.2) * 0.016 * influence;
     pos.z += influence * 0.22 + ripple;
     pos.x += (uv.x - uMouse.x) * influence * 0.025;
@@ -32,6 +35,7 @@ const PORTRAIT_FRAG = `
   uniform vec2 uTexel;
   uniform float uHover;
   uniform float uTime;
+  uniform float uMeshAlpha;
 
   float getLuma(vec2 uvCoord) {
     vec4 s = texture2D(uTexture, clamp(uvCoord, 0.0, 1.0));
@@ -43,7 +47,8 @@ const PORTRAIT_FRAG = `
   }
 
   void main() {
-    // Subtle optical magnification / fluid lens bend strictly where cursor passes
+    if (uMeshAlpha <= 0.005) discard;
+
     vec2 diff = vUv - uMouse;
     vec2 aspectDiff = vec2(diff.x * 0.793, diff.y);
     float d = length(aspectDiff);
@@ -53,7 +58,6 @@ const PORTRAIT_FRAG = `
     vec2 lensUv = vUv - diff * (spot * 0.055 + rimRing * 0.025);
     vec4 base = texture2D(uTexture, clamp(lensUv, 0.0, 1.0));
 
-    // Fast 8-tap outer halo silhouette ring strictly inside cursor beam (zero GPU stall)
     float aSpread =
       (getAlpha(lensUv + vec2( 3.8,  0.0) * uTexel) +
        getAlpha(lensUv + vec2(-3.8,  0.0) * uTexel) +
@@ -65,13 +69,12 @@ const PORTRAIT_FRAG = `
        getAlpha(lensUv + vec2(-5.5, -5.5) * uTexel)) * 0.125;
 
     if (base.a < 0.02) {
-      float outerGlow = clamp(aSpread - base.a, 0.0, 1.0) * spot * 0.85;
+      float outerGlow = clamp(aSpread - base.a, 0.0, 1.0) * spot * 0.85 * uMeshAlpha;
       if (outerGlow < 0.01) discard;
       gl_FragColor = vec4(vec3(0.10, 0.10, 0.12), outerGlow);
       return;
     }
 
-    // Smooth Sobel edge detection on monochrome luminance
     float tl = getLuma(lensUv + vec2(-uTexel.x,  uTexel.y));
     float t  = getLuma(lensUv + vec2( 0.0,       uTexel.y));
     float tr = getLuma(lensUv + vec2( uTexel.x,  uTexel.y));
@@ -85,37 +88,116 @@ const PORTRAIT_FRAG = `
     float gy = -tl - 2.0 * t - tr + bl + 2.0 * b + br;
     float edge = smoothstep(0.22, 0.88, sqrt(gx * gx + gy * gy));
 
-    // Rest state: moody deep chiaroscuro B&W
     float rawBw = dot(base.rgb, vec3(0.299, 0.587, 0.114));
     float moodyBw = pow(rawBw, 1.42) * 0.82;
     vec3 restMono = vec3(moodyBw);
 
-    // Cursor-illuminated state: lifted contrast + crisp silver-white volumetric glow on edges & suit
     float keyLit = mix(moodyBw, pow(rawBw, 0.78), 0.82);
     float innerRim = (1.0 - smoothstep(0.32, 0.94, aSpread)) * 0.95;
     float darkMask = 1.0 - smoothstep(0.12, 0.54, rawBw);
     float pulse = 0.92 + 0.08 * sin(uTime * 4.2);
 
-    // Keep facial skin smooth; focus glowing contours on outer rim, collar, hair, and suit
     float faceBox = (1.0 - smoothstep(0.14, 0.26, abs(vUv.x - 0.5))) *
                     smoothstep(0.42, 0.50, vUv.y) * (1.0 - smoothstep(0.68, 0.76, vUv.y));
     float edgeMask = mix(1.0, 0.22, faceBox);
 
-    // Volumetric glow concentrated along outer boundary, suit lapels, collar, and hair
     vec3 contourGlow = vec3(0.98, 0.98, 1.0) * (edge * 0.52 * edgeMask + innerRim * 0.72) * spot * pulse;
     vec3 darkSheen = vec3(0.55, 0.58, 0.64) * darkMask * (spot * 0.44 + rimRing * 0.35) * mix(1.0, 0.35, faceBox);
 
     vec3 litMono = clamp(vec3(keyLit) + contourGlow + darkSheen, 0.0, 1.0);
     vec3 finalRgb = mix(restMono, litMono, spot);
 
-    gl_FragColor = vec4(finalRgb, base.a);
+    gl_FragColor = vec4(finalRgb, base.a * uMeshAlpha);
   }
 `;
 
-export default function InteractivePortrait({ heroRef }) {
+const PARTICLE_VERT = `
+  attribute vec3 aScatter;
+  attribute float aLuma;
+  attribute float aSeed;
+
+  uniform float uAssemble;
+  uniform float uDisperse;
+  uniform float uTime;
+  uniform float uPointSize;
+  uniform vec2 uMouse;
+  uniform float uHover;
+
+  varying float vLuma;
+  varying float vAlpha;
+
+  void main() {
+    vLuma = aLuma;
+
+    // Staggered convergence from 3D particle cloud into exact portrait pixel coordinates
+    float localIn = clamp((uAssemble - aSeed * 0.38) / 0.62, 0.0, 1.0);
+    float easeIn = 1.0 - pow(1.0 - localIn, 3.0);
+    float inScatter = 1.0 - easeIn;
+
+    // Scroll-driven upward & radial particle dispersion when scrolling down Hero -> About
+    float localOut = clamp((uDisperse - aSeed * 0.22) / 0.78, 0.0, 1.0);
+    float outEase = localOut * localOut;
+
+    vec3 pos = position;
+
+    // Swirl + scatter during assembly
+    float swirlAngle = inScatter * (3.2 + aSeed * 2.4);
+    float cs = cos(swirlAngle);
+    float sn = sin(swirlAngle);
+    vec2 rotScatter = vec2(
+      aScatter.x * cs - aScatter.y * sn,
+      aScatter.x * sn + aScatter.y * cs
+    );
+    pos.xy += rotScatter * inScatter * 1.15;
+    pos.z += aScatter.z * inScatter * 1.35;
+
+    // Drift & burst outward on scroll dispersion
+    pos.x += aScatter.x * outEase * 1.45;
+    pos.y += outEase * 1.55 + aScatter.y * outEase * 0.75;
+    pos.z += aScatter.z * outEase * 1.65;
+
+    // Subtle pointer curl near cursor when assembled
+    vec2 mWorld = vec2((uMouse.x - 0.5) * 1.6, (uMouse.y - 0.5) * 2.0);
+    float dMouse = length(pos.xy - mWorld);
+    float mForce = smoothstep(0.42, 0.0, dMouse) * uHover * easeIn * (1.0 - outEase);
+    pos.z += mForce * 0.18 + sin(uTime * 3.0 + aSeed * 12.0) * 0.015 * mForce;
+
+    // Opacity: visible during assembly swirl, fades cleanly as portrait solidifies, re-ignites during scroll dispersion, fades to 0
+    float assemblyPresence = clamp(1.0 - smoothstep(0.76, 1.0, uAssemble) * 0.92, 0.0, 1.0);
+    float dispersePresence = smoothstep(0.02, 0.22, uDisperse) * (1.0 - smoothstep(0.68, 0.98, uDisperse));
+    vAlpha = clamp(assemblyPresence + dispersePresence, 0.0, 1.0);
+
+    vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
+    gl_Position = projectionMatrix * mvPos;
+    gl_PointSize = uPointSize * (1.0 + inScatter * 0.45 + outEase * 0.35) * (6.84 / max(1.0, -mvPos.z));
+  }
+`;
+
+const PARTICLE_FRAG = `
+  varying float vLuma;
+  varying float vAlpha;
+
+  void main() {
+    if (vAlpha <= 0.01) discard;
+    vec2 c = gl_PointCoord - vec2(0.5);
+    float r = length(c);
+    if (r > 0.5) discard;
+    float soft = smoothstep(0.5, 0.12, r);
+    vec3 col = mix(vec3(0.09, 0.09, 0.11), vec3(0.78, 0.80, 0.84), vLuma);
+    gl_FragColor = vec4(col, soft * vAlpha * 0.92);
+  }
+`;
+
+export default function InteractivePortrait({ heroRef, introDone = true }) {
   const containerRef = useRef(null);
   const particleCanvasRef = useRef(null);
   const [fallbackMode, setFallbackMode] = useState(false);
+
+  const animControlRef = useRef({
+    assemble: 0,
+    disperse: 0,
+    wake: null,
+  });
 
   const stateRef = useRef({
     targetX: 0.5,
@@ -128,6 +210,19 @@ export default function InteractivePortrait({ heroRef }) {
     prevY: 0.58,
     pointerInside: false,
   });
+
+  // Trigger particle -> portrait assembly smoothly as Preloader lifts
+  useEffect(() => {
+    if (!introDone) return;
+    const ctrl = animControlRef.current;
+    const tw = gsap.to(ctrl, {
+      assemble: 1,
+      duration: 1.55,
+      ease: 'power3.out',
+      onUpdate: () => ctrl.wake?.(),
+    });
+    return () => tw.kill();
+  }, [introDone]);
 
   useEffect(() => {
     const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -154,14 +249,17 @@ export default function InteractivePortrait({ heroRef }) {
 
     const width = Math.max(1, container.clientWidth);
     const height = Math.max(1, container.clientHeight);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
-    renderer.setSize(width, height);
+    const cw0 = Math.round(width * 1.8);
+    const ch0 = Math.round(height * 1.8);
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    renderer.setPixelRatio(dpr);
     renderer.domElement.className = 'hero-portrait-webgl';
     container.prepend(renderer.domElement);
+    renderer.setSize(cw0, ch0, false);
 
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(30, width / height, 0.1, 20);
-    camera.position.set(0, 0, 3.8);
+    const camera = new THREE.PerspectiveCamera(30, cw0 / ch0, 0.1, 25);
+    camera.position.set(0, 0, 6.84);
 
     const planeHeight = 2.036;
     const planeWidth = planeHeight * (812 / 1024);
@@ -182,6 +280,7 @@ export default function InteractivePortrait({ heroRef }) {
         rafId = requestAnimationFrame(animate);
       }
     };
+    animControlRef.current.wake = wake;
 
     const loader = new THREE.TextureLoader();
     const texture = loader.load(assetUrl('images/ayan-chiaroscuro.png'), wake);
@@ -200,14 +299,19 @@ export default function InteractivePortrait({ heroRef }) {
         uTexel: { value: new THREE.Vector2(1 / 812, 1 / 1024) },
         uHover: { value: 0 },
         uTime: { value: 0 },
+        uMeshAlpha: { value: 0 },
       },
     });
 
     const mesh = new THREE.Mesh(geometry, material);
     scene.add(mesh);
-    renderer.compile(scene, camera);
 
-    // Pre-bake 2D glow sprites once to replace expensive per-particle shadowBlur
+    // GPU Portrait Pixel Particle System (assemble on enter + disperse on scroll)
+    let pointsGeo = null;
+    let pointsMat = null;
+    let pointsMesh = null;
+
+    // 2D Hover glow sprites
     const makeGlowSprite = (innerColor, glowColor) => {
       const s = document.createElement('canvas');
       s.width = 32;
@@ -224,14 +328,14 @@ export default function InteractivePortrait({ heroRef }) {
     const darkMoteSprite = makeGlowSprite('rgba(17,17,19,0.95)', 'rgba(255,255,255,0.75)');
     const lightMoteSprite = makeGlowSprite('rgba(255,255,255,0.98)', 'rgba(255,255,255,0.55)');
 
-    // Sample particles strictly from dark suit, dark hair, and outer silhouette edge (zero facial speckles)
     const ctx2d = pCanvas.getContext('2d');
-    const particles = [];
+    const hoverParticles = [];
+
     const sampleImg = new Image();
     sampleImg.src = assetUrl('images/ayan-chiaroscuro.png');
     sampleImg.onload = () => {
-      const sw = 128;
-      const sh = 160;
+      const sw = 104;
+      const sh = 130;
       const off = document.createElement('canvas');
       off.width = sw;
       off.height = sh;
@@ -239,35 +343,105 @@ export default function InteractivePortrait({ heroRef }) {
       octx.drawImage(sampleImg, 0, 0, sw, sh);
       const imgData = octx.getImageData(0, 0, sw, sh).data;
 
-      for (let y = 3; y < sh - 3; y += 2) {
-        for (let x = 3; x < sw - 3; x += 2) {
+      const positions = [];
+      const scatters = [];
+      const lumas = [];
+      const seeds = [];
+
+      for (let y = 1; y < sh - 1; y++) {
+        for (let x = 1; x < sw - 1; x++) {
           const idx = (y * sw + x) * 4;
           const a = imgData[idx + 3];
-          if (a < 130) continue;
-          const c = imgData[idx];
-          const aUp = imgData[((y - 2) * sw + x) * 4 + 3];
-          const aLeft = imgData[(y * sw + (x - 2)) * 4 + 3];
-          const aRight = imgData[(y * sw + (x + 2)) * 4 + 3];
-          const isOuterRim = aUp < 90 || aLeft < 90 || aRight < 90;
-          const isSuitOrTopHair = y < sh * 0.22 || y > sh * 0.56;
-          const isDarkSuitOrHair = isSuitOrTopHair && c < 36 && Math.random() > 0.76;
-          if (isOuterRim || isDarkSuitOrHair) {
-            particles.push({
-              nx: x / sw,
-              ny: y / sh,
-              isOuterRim,
-              ox: 0,
-              oy: 0,
-              vx: 0,
-              vy: 0,
-              size: isOuterRim ? 1.85 : 1.5,
-              phase: Math.random() * Math.PI * 2,
-            });
+          if (a < 95) continue;
+
+          const nx = x / sw;
+          const ny = y / sh;
+          const lum = (imgData[idx] * 0.299 + imgData[idx + 1] * 0.587 + imgData[idx + 2] * 0.114) / 255;
+
+          const px = (nx - 0.5) * planeWidth;
+          const py = (0.5 - ny) * planeHeight;
+          positions.push(px, py, 0.01);
+
+          // Deterministic pseudo-random scatter vector per pixel
+          const h1 = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453;
+          const h2 = Math.sin(x * 39.346 + y * 11.135) * 24634.6345;
+          const r1 = h1 - Math.floor(h1);
+          const r2 = h2 - Math.floor(h2);
+          const angle = r1 * Math.PI * 2;
+          const rad = 0.55 + r2 * 1.45;
+          scatters.push(
+            Math.cos(angle) * rad,
+            Math.sin(angle) * rad * 0.85,
+            0.35 + (r1 * 0.7 + r2 * 0.3) * 1.65
+          );
+          lumas.push(lum);
+          seeds.push((r1 + r2) * 0.5);
+
+          // Also retain crisp rim/suit 2D hover motes
+          if (x % 2 === 0 && y % 2 === 0 && x >= 3 && x < sw - 3 && y >= 3 && y < sh - 3) {
+            const aUp = imgData[((y - 2) * sw + x) * 4 + 3];
+            const aLeft = imgData[(y * sw + (x - 2)) * 4 + 3];
+            const aRight = imgData[(y * sw + (x + 2)) * 4 + 3];
+            const isOuterRim = aUp < 90 || aLeft < 90 || aRight < 90;
+            const isSuitOrTopHair = y < sh * 0.22 || y > sh * 0.56;
+            const isDarkSuitOrHair = isSuitOrTopHair && imgData[idx] < 36 && r1 > 0.74;
+            if (isOuterRim || isDarkSuitOrHair) {
+              hoverParticles.push({
+                nx,
+                ny,
+                isOuterRim,
+                ox: 0,
+                oy: 0,
+                vx: 0,
+                vy: 0,
+                size: isOuterRim ? 1.85 : 1.5,
+                phase: r1 * Math.PI * 2,
+              });
+            }
           }
         }
       }
+
+      pointsGeo = new THREE.BufferGeometry();
+      pointsGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      pointsGeo.setAttribute('aScatter', new THREE.Float32BufferAttribute(scatters, 3));
+      pointsGeo.setAttribute('aLuma', new THREE.Float32BufferAttribute(lumas, 1));
+      pointsGeo.setAttribute('aSeed', new THREE.Float32BufferAttribute(seeds, 1));
+
+      pointsMat = new THREE.ShaderMaterial({
+        vertexShader: PARTICLE_VERT,
+        fragmentShader: PARTICLE_FRAG,
+        transparent: true,
+        depthWrite: false,
+        uniforms: {
+          uAssemble: { value: animControlRef.current.assemble },
+          uDisperse: { value: animControlRef.current.disperse },
+          uTime: { value: 0 },
+          uPointSize: { value: 3.1 * dpr },
+          uMouse: { value: new THREE.Vector2(0.5, 0.58) },
+          uHover: { value: 0 },
+        },
+      });
+
+      pointsMesh = new THREE.Points(pointsGeo, pointsMat);
+      scene.add(pointsMesh);
+      renderer.compile(scene, camera);
       wake();
     };
+
+    renderer.compile(scene, camera);
+
+    // Lenis + GSAP ScrollTrigger scrub: smoothly disperse portrait into drifting particles on scroll down
+    const st = ScrollTrigger.create({
+      trigger: heroRef?.current || container,
+      start: 'top top',
+      end: 'bottom top',
+      scrub: true,
+      onUpdate: (self) => {
+        animControlRef.current.disperse = Math.min(1, Math.max(0, self.progress * 1.18));
+        wake();
+      },
+    });
 
     let cachedRect = container.getBoundingClientRect();
     let rectDirty = false;
@@ -278,12 +452,15 @@ export default function InteractivePortrait({ heroRef }) {
     const syncSizes = () => {
       const w = Math.max(1, container.clientWidth);
       const h = Math.max(1, container.clientHeight);
-      camera.aspect = w / h;
+      const cw = Math.round(w * 1.8);
+      const ch = Math.round(h * 1.8);
+      const curDpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      camera.aspect = cw / ch;
       camera.updateProjectionMatrix();
-      renderer.setSize(w, h);
-      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-      pCanvas.width = Math.round(w * dpr);
-      pCanvas.height = Math.round(h * dpr);
+      renderer.setSize(cw, ch, false);
+      if (pointsMat) pointsMat.uniforms.uPointSize.value = 3.1 * curDpr;
+      pCanvas.width = Math.round(w * curDpr);
+      pCanvas.height = Math.round(h * curDpr);
       pCanvas.style.width = `${w}px`;
       pCanvas.style.height = `${h}px`;
       cachedRect = container.getBoundingClientRect();
@@ -351,26 +528,41 @@ export default function InteractivePortrait({ heroRef }) {
       const dt = Math.min(0.05, Math.max(0.001, (now - lastNow) * 0.001));
       lastNow = now;
       const elapsed = (now - start) * 0.001;
-      const st = stateRef.current;
+      const stVals = stateRef.current;
+      const ctrl = animControlRef.current;
 
       const kPos = 1 - Math.exp(-12 * dt);
       const kHov = 1 - Math.exp(-9 * dt);
 
-      st.prevX = st.currX;
-      st.prevY = st.currY;
-      st.currX += (st.targetX - st.currX) * kPos;
-      st.currY += (st.targetY - st.currY) * kPos;
-      st.currHover += (st.targetHover - st.currHover) * kHov;
+      stVals.prevX = stVals.currX;
+      stVals.prevY = stVals.currY;
+      stVals.currX += (stVals.targetX - stVals.currX) * kPos;
+      stVals.currY += (stVals.targetY - stVals.currY) * kPos;
+      stVals.currHover += (stVals.targetHover - stVals.currHover) * kHov;
 
-      const velX = (st.currX - st.prevX) * 18;
-      const velY = (st.currY - st.prevY) * 18;
+      const velX = (stVals.currX - stVals.prevX) * 18;
+      const velY = (stVals.currY - stVals.prevY) * 18;
 
-      mesh.rotation.y = (st.currX - 0.5) * 0.09 * st.currHover;
-      mesh.rotation.x = -(st.currY - 0.5) * 0.06 * st.currHover;
+      // Cross-fade solid chiaroscuro portrait mesh cleanly between particle assembly & scroll dispersion
+      const asmFade = Math.max(0, Math.min(1, (ctrl.assemble - 0.56) / 0.38));
+      const dispFade = 1.0 - Math.max(0, Math.min(1, (ctrl.disperse - 0.04) / 0.36));
+      const meshAlpha = asmFade * dispFade;
 
-      material.uniforms.uMouse.value.set(st.currX, st.currY);
-      material.uniforms.uHover.value = st.currHover;
+      mesh.rotation.y = (stVals.currX - 0.5) * 0.09 * stVals.currHover;
+      mesh.rotation.x = -(stVals.currY - 0.5) * 0.06 * stVals.currHover;
+
+      material.uniforms.uMouse.value.set(stVals.currX, stVals.currY);
+      material.uniforms.uHover.value = stVals.currHover;
       material.uniforms.uTime.value = elapsed;
+      material.uniforms.uMeshAlpha.value = meshAlpha;
+
+      if (pointsMat) {
+        pointsMat.uniforms.uAssemble.value = ctrl.assemble;
+        pointsMat.uniforms.uDisperse.value = ctrl.disperse;
+        pointsMat.uniforms.uTime.value = elapsed;
+        pointsMat.uniforms.uMouse.value.set(stVals.currX, stVals.currY);
+        pointsMat.uniforms.uHover.value = stVals.currHover;
+      }
 
       renderer.render(scene, camera);
 
@@ -379,14 +571,14 @@ export default function InteractivePortrait({ heroRef }) {
         const ch = pCanvas.height;
         ctx2d.clearRect(0, 0, cw, ch);
 
-        if (st.currHover > 0.015 && particles.length > 0) {
-          const cursorPxX = st.currX * cw;
-          const cursorPxY = (1.0 - st.currY) * ch;
-          const radius = cw * 0.30;
-          const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+        if (stVals.currHover > 0.015 && meshAlpha > 0.25 && hoverParticles.length > 0) {
+          const cursorPxX = stVals.currX * cw;
+          const cursorPxY = (1.0 - stVals.currY) * ch;
+          const radius = cw * 0.3;
+          const curDpr = Math.min(window.devicePixelRatio || 1, 1.5);
 
-          for (let i = 0; i < particles.length; i++) {
-            const p = particles[i];
+          for (let i = 0; i < hoverParticles.length; i++) {
+            const p = hoverParticles[i];
             const px = p.nx * cw;
             const py = p.ny * ch;
             const dx = px - cursorPxX;
@@ -394,7 +586,7 @@ export default function InteractivePortrait({ heroRef }) {
             const dist = Math.hypot(dx, dy);
 
             if (dist < radius) {
-              const force = (1.0 - dist / radius) * st.currHover;
+              const force = (1.0 - dist / radius) * stVals.currHover;
               const angle = p.phase + elapsed * 2.7;
               p.vx += (Math.cos(angle) * 0.85 + velX * 1.55 + (dx / (dist + 8)) * 1.25) * force;
               p.vy += (Math.sin(angle) * 0.85 - velY * 1.55 + (dy / (dist + 8)) * 1.25) * force;
@@ -406,9 +598,9 @@ export default function InteractivePortrait({ heroRef }) {
             p.oy += p.vy;
 
             if (dist < radius) {
-              const alpha = Math.pow(1.0 - dist / radius, 1.2) * st.currHover;
+              const alpha = Math.pow(1.0 - dist / radius, 1.2) * stVals.currHover * meshAlpha;
               if (alpha > 0.05) {
-                const drawRadius = p.size * dpr * 4.5;
+                const drawRadius = p.size * curDpr * 4.5;
                 ctx2d.globalAlpha = Math.min(1, alpha * (p.isOuterRim ? 0.85 : 0.95));
                 ctx2d.drawImage(
                   p.isOuterRim ? darkMoteSprite : lightMoteSprite,
@@ -426,10 +618,12 @@ export default function InteractivePortrait({ heroRef }) {
 
       const active =
         needsDraw ||
-        st.currHover > 0.008 ||
-        Math.abs(st.targetX - st.currX) > 0.001 ||
-        Math.abs(st.targetY - st.currY) > 0.001 ||
-        Math.abs(st.targetHover - st.currHover) > 0.002;
+        ctrl.assemble < 0.999 ||
+        (ctrl.disperse > 0.001 && ctrl.disperse < 0.999) ||
+        stVals.currHover > 0.008 ||
+        Math.abs(stVals.targetX - stVals.currX) > 0.001 ||
+        Math.abs(stVals.targetY - stVals.currY) > 0.001 ||
+        Math.abs(stVals.targetHover - stVals.currHover) > 0.002;
       needsDraw = false;
 
       if (active) {
@@ -443,6 +637,7 @@ export default function InteractivePortrait({ heroRef }) {
 
     return () => {
       cancelAnimationFrame(rafId);
+      st.kill();
       observer.disconnect();
       heroEl.removeEventListener('pointermove', onMove);
       heroEl.removeEventListener('touchmove', onTouch);
@@ -452,6 +647,8 @@ export default function InteractivePortrait({ heroRef }) {
       geometry.dispose();
       texture.dispose();
       material.dispose();
+      pointsGeo?.dispose();
+      pointsMat?.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {
         container.removeChild(renderer.domElement);
@@ -474,7 +671,7 @@ export default function InteractivePortrait({ heroRef }) {
         aria-hidden="true"
       />
       <span className="sr-only">
-        Interactive monochrome studio portrait of Ayan Salim Shaikh that illuminates and disperses luminous contour particles where your cursor moves.
+        Interactive monochrome studio portrait of Ayan Salim Shaikh that assembles from particles on reveal and disperses into luminous particles as you scroll.
       </span>
     </div>
   );

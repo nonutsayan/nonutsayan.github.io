@@ -79,7 +79,7 @@ export default function App() {
       <Navbar onScrollTo={handleScrollTo} />
 
       <main>
-        <HeroSection onScrollTo={handleScrollTo} />
+        <HeroSection onScrollTo={handleScrollTo} introDone={introDone} />
         <AboutSpotlightSection />
         <ExperienceSection />
 
