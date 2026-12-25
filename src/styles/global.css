@@ -545,22 +545,19 @@ footer[id] {
 }
 .spotlight-stage {
   position: relative;
-  min-height: clamp(500px, 78vh, 760px);
+  min-height: clamp(540px, 78vh, 760px);
   overflow: hidden;
   display: grid;
   place-items: center;
   border-bottom: 1px solid var(--obsidian-border);
   cursor: crosshair;
 }
-.spotlight-bg-sky {
+.spotlight-reduced-backdrop {
   position: absolute;
   inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  opacity: 0.22;
-  filter: contrast(1.15);
+  background: radial-gradient(circle at 50% 48%, rgba(225, 54, 28, 0.16), rgba(9, 9, 11, 0.96) 66%);
   pointer-events: none;
+  z-index: 1;
 }
 .spotlight-webgl {
   position: absolute;
@@ -575,7 +572,7 @@ footer[id] {
   position: absolute;
   inset: 0;
   z-index: 2;
-  background: radial-gradient(circle at center, transparent 35%, rgba(9, 9, 11, 0.85) 100%);
+  background: radial-gradient(circle at center, transparent 36%, rgba(9, 9, 11, 0.82) 100%);
   pointer-events: none;
 }
 .spotlight-center-type {
@@ -585,6 +582,20 @@ footer[id] {
   padding-inline: var(--gutter);
   pointer-events: none;
 }
+.spotlight-kicker {
+  display: inline-block;
+  margin-bottom: 14px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(225, 54, 28, 0.36);
+  background: rgba(9, 9, 11, 0.72);
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
 .spotlight-heading {
   margin: 0;
   font-family: var(--font-display);
@@ -593,16 +604,22 @@ footer[id] {
   line-height: 0.9;
   letter-spacing: -0.04em;
   text-transform: uppercase;
-  color: rgba(244, 244, 240, 0.92);
-  text-shadow: 0 12px 44px rgba(0, 0, 0, 0.65);
+  color: rgba(244, 244, 240, 0.94);
+  text-shadow: 0 14px 48px rgba(0, 0, 0, 0.72);
 }
 .spotlight-hint {
-  margin-top: 14px;
+  display: inline-block;
+  margin-top: 16px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(244, 244, 240, 0.16);
+  background: rgba(9, 9, 11, 0.56);
+  backdrop-filter: blur(8px);
   font-family: var(--font-mono);
-  font-size: 0.78rem;
+  font-size: 0.76rem;
   letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: var(--ink-light-muted);
+  color: rgba(244, 244, 240, 0.78);
 }
 .about-dossier-grid {
   padding-top: clamp(48px, 6vw, 88px);
