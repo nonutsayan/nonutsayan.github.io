@@ -77,12 +77,12 @@ export const PROJECTS = [
     title: 'Mini Redis',
     shortSubtitle: 'Redis-Compatible In-Memory Database Engine Built from Scratch in Go',
     year: '2026',
-    status: 'Actively In Development',
+    status: 'Live on Railway · ayan-redis.is-a.dev',
     badge: 'Go Systems · 36,741 ops/sec',
     summary:
       'Mini Redis is a systems programming project implementing a Redis-inspired in-memory key-value database engine from scratch in Go. It explores internal database architecture including concurrent TCP networking, RESP2 wire protocol parsing, O(1) memory eviction, disk durability, and real-time SSE telemetry.',
     extendedNote:
-      'Benchmarked locally at 36,741 ops/sec (0.416 ms average, 1.681 ms p99 across 16 concurrent clients & 10,000 mixed requests). Ships with an embedded observability web dashboard (/api/stream SSE), interactive CLI, ShopFast e-commerce Cache-Aside + Rate-Limiter demo, and Railway/Docker deployment config (targeting ayan-redis.is-a.dev).',
+      'Benchmarked at 36,741 ops/sec (0.416 ms average, 1.681 ms p99 across 16 concurrent clients & 10,000 mixed requests). Deployed live at ayan-redis.is-a.dev with an embedded observability web dashboard (/api/stream SSE), interactive CLI, and ShopFast e-commerce Cache-Aside + Rate-Limiter demo.',
     features: [
       'Custom concurrent TCP server supporting multiple simultaneous client connections.',
       'Full RESP2 & quoted-inline protocol parsing and serialization (compatible with redis-cli).',
@@ -109,8 +109,8 @@ export const PROJECTS = [
       'CSS',
       'JavaScript',
     ],
-    liveUrl: null,
-    plannedDomain: 'ayan-redis.is-a.dev (Railway / Docker target)',
+    liveUrl: 'https://ayan-redis.is-a.dev/',
+    portalUrl: 'https://ayan-redis.is-a.dev/demo.html',
     githubUrl: 'https://github.com/nonutsayan/mini-redis',
     image: assetUrl('images/projects/mini-redis-live.png'),
     secondaryImage: assetUrl('images/projects/mini-redis-demo.png'),
