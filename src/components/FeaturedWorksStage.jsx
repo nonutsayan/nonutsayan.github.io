@@ -347,10 +347,10 @@ export default function FeaturedWorksStage({ onSelectProject, onScrollToPosition
       lastNow = now;
       const st = animRef.current;
 
-      const kProg = 1 - Math.exp(-18 * dt);
-      const kDrag = 1 - Math.exp(-13 * dt);
-      const kVel = 1 - Math.exp(-12 * dt);
-      const kHover = 1 - Math.exp(-14 * dt);
+      const kProg = 1 - Math.exp(-8.5 * dt);
+      const kDrag = 1 - Math.exp(-8.5 * dt);
+      const kVel = 1 - Math.exp(-8.0 * dt);
+      const kHover = 1 - Math.exp(-12 * dt);
 
       const prevP = st.currProgress;
       st.currProgress += (st.targetProgress - st.currProgress) * kProg;
